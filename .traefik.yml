@@ -1,0 +1,13 @@
+# Traefik Host Path Rewrite
+
+displayName: Host Path Rewrite
+type: middleware
+
+import: github.com/KundS-dev/traefik-host-path-rewrite
+
+summary: Rewrites request paths from the Host header using a configurable template (default /landing/{domain}).
+
+testData:
+  template: /landing/{domain}
+  subdomainMode: ignore_subdomain
+  fallbackDomain: default
