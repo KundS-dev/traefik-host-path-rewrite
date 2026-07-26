@@ -212,3 +212,31 @@ func TestNormalizeToken(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestEffectiveTLDPlusOne(t *testing.T) {
+	tests := []struct {
+		host    string
+		want    string
+		wantErr bool
+	}{
+		{host: "example.com", want: "example.com"},
+		{host: "shop.example.co.uk", want: "example.co.uk"},
+		{host: "a.b.example.com", want: "example.com"},
+		{host: "localhost", wantErr: true},
+	}
+	for _, tt := range tests {
+		got, err := effectiveTLDPlusOne(tt.host)
+		if tt.wantErr {
+			if err == nil {
+				t.Fatalf("%s: expected error", tt.host)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", tt.host, err)
+		}
+		if got != tt.want {
+			t.Fatalf("%s: got %q want %q", tt.host, got, tt.want)
+		}
+	}
+}

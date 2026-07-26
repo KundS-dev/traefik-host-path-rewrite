@@ -1,17 +1,20 @@
 // Package traefik_host_path_rewrite is a Traefik Yaegi middleware that rewrites
 // the request path from the Host header using a configurable template.
+//
+// Dependencies are intentionally limited to the Go standard library: Yaegi
+// (Traefik Plugin Catalog) cannot load packages that use //go:embed (e.g.
+// golang.org/x/net/publicsuffix).
 package traefik_host_path_rewrite
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"unicode"
-
-	"golang.org/x/net/publicsuffix"
 )
 
 const (
@@ -19,9 +22,9 @@ const (
 	headerExtractedDomain = "X-Extracted-Domain"
 	headerRewrittenPath   = "X-Rewritten-Path"
 
-	modeIgnoreSubdomain   = "ignore_subdomain"
-	modeIncludeSubdomain  = "include_subdomain"
-	modeSubdomainAsPath   = "subdomain_as_path"
+	modeIgnoreSubdomain  = "ignore_subdomain"
+	modeIncludeSubdomain = "include_subdomain"
+	modeSubdomainAsPath  = "subdomain_as_path"
 
 	defaultTemplate       = "/landing/{domain}"
 	defaultSubdomainMode  = modeIgnoreSubdomain
@@ -122,9 +125,9 @@ func (d *HostPathRewrite) resolveDomain(host string) (domain string, subdomainPa
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	} else {
-		// Strip trailing bare port if present without brackets (IPv6 handled above).
+		// Strip trailing bare numeric port (IPv6 with brackets handled above).
 		if i := strings.LastIndex(host, ":"); i > -1 && !strings.Contains(host[i:], "]") {
-			if _, err := net.LookupPort("tcp", host[i+1:]); err == nil {
+			if isAllDigits(host[i+1:]) {
 				host = host[:i]
 			}
 		}
@@ -135,7 +138,7 @@ func (d *HostPathRewrite) resolveDomain(host string) (domain string, subdomainPa
 		return d.fallbackDomain, ""
 	}
 
-	etld1, err := publicsuffix.EffectiveTLDPlusOne(host)
+	etld1, err := effectiveTLDPlusOne(host)
 	if err != nil || etld1 == "" {
 		return d.fallbackDomain, ""
 	}
@@ -188,6 +191,61 @@ func isPlausibleHostname(host string) bool {
 		return false
 	}
 	return true
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// multiPartPublicSuffixes is a curated subset of multi-label public suffixes.
+// Full PSL via golang.org/x/net/publicsuffix is not usable under Yaegi (embed).
+var multiPartPublicSuffixes = map[string]struct{}{
+	"ac.uk": {}, "co.uk": {}, "gov.uk": {}, "ltd.uk": {}, "me.uk": {}, "net.uk": {}, "org.uk": {}, "plc.uk": {},
+	"com.au": {}, "net.au": {}, "org.au": {}, "edu.au": {}, "gov.au": {},
+	"co.nz": {}, "net.nz": {}, "org.nz": {},
+	"co.jp": {}, "ne.jp": {}, "or.jp": {}, "ac.jp": {}, "go.jp": {},
+	"com.br": {}, "net.br": {}, "org.br": {},
+	"com.mx": {}, "org.mx": {},
+	"com.ar": {}, "org.ar": {},
+	"co.za": {}, "org.za": {}, "net.za": {},
+	"com.sg": {}, "com.hk": {}, "com.tw": {}, "com.cn": {},
+	"co.in": {}, "net.in": {}, "org.in": {},
+	"com.tr": {}, "org.tr": {},
+	"co.kr": {}, "or.kr": {}, "ne.kr": {},
+	"com.pl": {}, "net.pl": {}, "org.pl": {},
+}
+
+// effectiveTLDPlusOne returns the registrable domain (eTLD+1) without depending
+// on packages Yaegi cannot load. Unknown multi-label TLDs fall back to
+// last-two-labels (same as a minimal PSL).
+func effectiveTLDPlusOne(host string) (string, error) {
+	labels := strings.Split(host, ".")
+	n := len(labels)
+	if n < 2 {
+		return "", errors.New("host has fewer than two labels")
+	}
+	for i := 0; i < n; i++ {
+		if labels[i] == "" {
+			return "", errors.New("empty DNS label")
+		}
+	}
+
+	if n >= 3 {
+		suffix2 := labels[n-2] + "." + labels[n-1]
+		if _, ok := multiPartPublicSuffixes[suffix2]; ok {
+			return labels[n-3] + "." + suffix2, nil
+		}
+	}
+
+	return labels[n-2] + "." + labels[n-1], nil
 }
 
 func normalizeToken(s string) string {
